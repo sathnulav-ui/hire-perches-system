@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hire Purchase System (Sync + Installments)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+    .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    h1, h2, h3 { margin: 0 0 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input, select, button {
+      width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 14px;
+    }
+    button { cursor: pointer; background: var(--accent); color: #0f172a; font-weight: 700; border: none; }
+    button.secondary { background: #334155; color: var(--text); }
+    button.warn { background: var(--warn); color: #0f172a; }
+    button.small { width: auto; padding: 6px 10px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; display: inline-block; }
+    .synced { background: rgba(34,197,94,.2); color: #86efac; }
+    .pending { background: rgba(245,158,11,.2); color: #fcd34d; }
+    .summary { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; font-size: 14px; }
+    .receipt { display: none; background: #fff; color: #000; padding: 20px; border-radius: 8px; }
+    @media print {
+      body * { visibility: hidden; }
+      .receipt, .receipt * { visibility: visible; }
+      .receipt { display: block; position: fixed; inset: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div>
+        <h1>Hire Purchase Management System</h1>
+        <div style="color:var(--muted);font-size:13px;">Installments + Pending/Sync Invoice Queue (LocalStorage)</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <label style="margin:0;display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" id="simulateOffline" style="width:auto;" />
+          Simulate Sync Fail (Pending)
+        </label>
+        <button class="warn small" onclick="syncAllPending()">Sync All Pending</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>1. Tax / Rate & Seller Settings</h2>
+      <div class="grid">
+        <div>
+          <label>Seller / Shop Name</label>
+          <input id="sellerName" value="Vihan Hire Purchase" />
+        </div>
+        <div>
+          <label>Tax / Reg No.</label>
+          <input id="sellerTaxId" value="REG-2026-001" />
+        </div>
+        <div>
+          <label>Default Tax Rate (%)</label>
+          <input id="taxRate" type="number" step="0.1" value="0" />
+        </div>
+        <div>
+          <label>Sync Endpoint (Optional)</label>
+          <input id="syncUrl" placeholder="https://example.com/api/sync" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. New Hire Purchase Agreement</h2>
+      <div class="grid">
+        <div>
+          <label>Customer Name</label>
+          <input id="custName" placeholder="Kasun Perera" />
+        </div>
+        <div>
+          <label>NIC / Phone</label>
+          <input id="custContact" placeholder="991234567V / 077..." />
+        </div>
+        <div>
+          <label>Item Name</label>
+          <input id="itemName" placeholder="LED TV 43 inch" />
+        </div>
+        <div>
+          <label>Cash Price (LKR)</label>
+          <input id="cashPrice" type="number" value="120000" oninput="calcPreview()" />
+        </div>
+        <div>
+          <label>Down Payment (LKR)</label>
+          <input id="downPayment" type="number" value="20000" oninput="calcPreview()" />
+        </div>
+        <div>
+          <label>Interest Rate (% p.a. flat)</label>
+          <input id="interestRate" type="number" step="0.1" value="12" oninput="calcPreview()" />
+        </div>
+        <div>
+          <label>Months</label>
+          <input id="months" type="number" value="12" oninput="calcPreview()" />
+        </div>
+        <div style="display:flex;align-items:end;">
+          <button onclick="createAgreement()">Save & Generate Invoice</button>
+        </div>
+      </div>
+      <div class="summary" id="previewBox"></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Agreements & Sync Queue</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Inv #</th>
+              <th>Customer</th>
+              <th>Item</th>
+              <th>Monthly</th>
+              <th>Balance</th>
+              <th>Sync Status</th>
+              <th>Ref / Sync ID</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="agreementRows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="receipt" id="receiptView"></div>
+  </div>
+
+  <script>
+    const KEY = "hp_system_records_v1";
+    let records = JSON.parse(localStorage.getItem(KEY) || "[]");
+
+    function calcInstallment(cash, down, rate, months) {
+      const principal = Math.max(0, cash - down);
+      const interest = principal * (rate / 100) * (months / 12);
+      const totalPayable = principal + interest;
+      const monthly = months > 0 ? totalPayable / months : 0;
+      return { principal, interest, totalPayable, monthly };
+    }
+
+    function calcPreview() {
+      const c = calcInstallment(
+        +cashPrice.value || 0,
+        +downPayment.value || 0,
+        +interestRate.value || 0,
+        +months.value || 1
+      );
+      const tax = c.totalPayable * ((+taxRate.value || 0) / 100);
+      previewBox.innerHTML = `
+        <span>Principal: <b>${c.principal.toFixed(2)}</b></span>
+        <span>Interest: <b>${c.interest.toFixed(2)}</b></span>
+        <span>Tax: <b>${tax.toFixed(2)}</b></span>
+        <span>Total Payable: <b>${(c.totalPayable + tax).toFixed(2)}</b></span>
+        <span>Monthly: <b>${c.monthly.toFixed(2)}</b></span>
+      `;
+    }
+
+    function save() {
+      localStorage.setItem(KEY, JSON.stringify(records));
+      render();
+    }
+
+    function createAgreement() {
+      if (!custName.value.trim() || !itemName.value.trim()) {
+        alert("Customer name saha item name danna.");
+        return;
+      }
+      const cash = +cashPrice.value || 0;
+      const down = +downPayment.value || 0;
+      const rate = +interestRate.value || 0;
+      const m = Math.max(1, +months.value || 1);
+      const c = calcInstallment(cash, down, rate, m);
+      const tax = c.totalPayable * ((+taxRate.value || 0) / 100);
+      const totalWithTax = c.totalPayable + tax;
+
+      const offline = simulateOffline.checked;
+      const invNo = "HP-" + String(records.length + 101);
+      const rec = {
+        id: crypto.randomUUID(),
+        invNo,
+        seller: sellerName.value,
+        taxId: sellerTaxId.value,
+        customer: custName.value.trim(),
+        contact: custContact.value.trim(),
+        item: itemName.value.trim(),
+        cash, down, rate, months: m,
+        monthly: c.monthly,
+        totalWithTax,
+        balance: totalWithTax,
+        status: offline ? "PENDING" : "SYNCED",
+        syncRef: offline ? "" : "SYNC-" + Math.floor(100000 + Math.random() * 900000),
+        createdAt: new Date().toLocaleString()
+      };
+      records.unshift(rec);
+      save();
+      printReceipt(rec.id);
+    }
+
+    function syncRecord(id) {
+      const rec = records.find(r => r.id === id);
+      if (!rec) return;
+      rec.status = "SYNCED";
+      rec.syncRef = rec.syncRef || ("SYNC-" + Math.floor(100000 + Math.random() * 900000));
+      save();
+    }
+
+    function syncAllPending() {
+      records.forEach(r => {
+        if (r.status === "PENDING") {
+          r.status = "SYNCED";
+          r.syncRef = "SYNC-" + Math.floor(100000 + Math.random() * 900000);
+        }
+      });
+      save();
+    }
+
+    function payInstallment(id) {
+      const rec = records.find(r => r.id === id);
+      if (!rec || rec.balance <= 0) return;
+      const pay = Math.min(rec.balance, rec.monthly);
+      rec.balance = Math.max(0, rec.balance - pay);
+      save();
+    }
+
+    function printReceipt(id) {
+      const r = records.find(x => x.id === id);
+      if (!r) return;
+      receiptView.innerHTML = `
+        <h3>${r.seller} — Hire Purchase Invoice</h3>
+        <p><b>Invoice:</b> ${r.invNo} | <b>Date:</b> ${r.createdAt}</p>
+        <p><b>Customer:</b> ${r.customer} (${r.contact || "-"})</p>
+        <p><b>Item:</b> ${r.item} | <b>Months:</b> ${r.months}</p>
+        <p><b>Monthly Installment:</b> ${r.monthly.toFixed(2)} | <b>Balance:</b> ${r.balance.toFixed(2)}</p>
+        <p><b>Sync Status:</b> ${r.status} | <b>Ref:</b> ${r.syncRef || "Pending Sync"}</p>
+      `;
+      window.print();
+    }
+
+    function render() {
+      agreementRows.innerHTML = records.map(r => `
+        <tr>
+          <td>${r.invNo}</td>
+          <td>${r.customer}</td>
+          <td>${r.item}</td>
+          <td>${r.monthly.toFixed(2)}</td>
+          <td>${r.balance.toFixed(2)}</td>
+          <td><span class="badge ${r.status === "SYNCED" ? "synced" : "pending"}">${r.status}</span></td>
+          <td>${r.syncRef || "-"}</td>
+          <td style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${r.status === "PENDING" ? `<button class="warn small" onclick="syncRecord('${r.id}')">Sync</button>` : ""}
+            <button class="secondary small" onclick="payInstallment('${r.id}')">Pay 1 Mo</button>
+            <button class="small" onclick="printReceipt('${r.id}')">Print</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    calcPreview();
+    render();
+  </script>
+</body>
+</html>
